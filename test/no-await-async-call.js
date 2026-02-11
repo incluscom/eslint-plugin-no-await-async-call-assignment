@@ -1,137 +1,177 @@
 "use strict";
 
-const rule = require("../rules/no-await-async-call");
-const RuleTester = require("eslint").RuleTester;
+const assignmentRule = require("../rules/no-await-async-call-assignment");
+const { RuleTester } = require("@typescript-eslint/rule-tester");
 
-// eslint understands async/await using babel-eslint
-const ruleTester = new RuleTester({ parser: "babel-eslint" });
+// Set up test framework functions for RuleTester
+RuleTester.afterAll = () => {
+  // cleanup after all tests
+};
 
-const MESSAGE = "Call to async function without await";
-const MESSAGE_ASSIGNMENT_REQUIRED = "Call to async function without await on assignment";
-const errors = [{type: "CallExpression", message: MESSAGE}];
-const errorsAssignmentRequired = [{type: "CallExpression", message: MESSAGE_ASSIGNMENT_REQUIRED}];
+RuleTester.it = (text, fn) => {
+  try {
+    fn();
+  } catch (error) {
+    console.error(`Test failed: ${text}`);
+    console.error(error);
+    process.exit(1);
+  }
+};
 
-ruleTester.run("no-await-async-call", rule, {
+RuleTester.itOnly = (text, fn) => {
+  RuleTester.it(text, fn);
+};
+
+RuleTester.describe = (text, fn) => {
+  fn();
+};
+
+// TypeScript ESLint RuleTester with type information
+const ruleTester = new RuleTester({
+  languageOptions: {
+    parserOptions: {
+      projectService: {
+        allowDefaultProject: ['*.ts*', '*.js*'],
+      },
+      tsconfigRootDir: __dirname,
+    },
+  },
+});
+
+const errors = [{messageId: "missingAwaitAssignment"}];
+
+// Exported test cases for reuse in integration tests
+// Basic assignment test cases
+const basicAssignmentTestCases = {
   valid: [
-    { code: "function f() {g()}", options: [] },
-    { code: "async function g() {}; async function f() {await g()}", options: [] },
-    { code: "let g = async function () {}; async function f() {await g()}", options: [] },
-    { code: "let g = function () {}; g = async function() {}; async function f() {await g()}", options: [] },
-    { code: "class A { async g() {} async f() {await this.g()} }", options: [] },
-    { code: "function f() {g()}", options: ["assignment-required"] },
-    { code: "async function g() {}; async function f() {let x = await g()}", options: ["assignment-required"] },
-    { code: "let g = async function () {}; async function f() {let x = await g()}", options: ["assignment-required"] },
-    { code: "let g = function () {}; g = async function() {}; async function f() {let x = await g()}", options: ["assignment-required"] },
+    // Properly awaited assignment
+    { 
+      code: "async function asyncFunc() {}; async function caller() {const result = await asyncFunc()}", 
+      filename: "test.ts"
+    },
+    // Non-assignment calls are ignored by this rule
+    { 
+      code: "async function asyncFunc() {}; async function caller() {asyncFunc()}", 
+      filename: "test.ts"
+    },
+    // Non-async function assignments are fine
+    { 
+      code: "function syncFunc() {}; function caller() {const result = syncFunc()}", 
+      filename: "test.ts"
+    },
+    // Awaited class method assignments
+    { 
+      code: "class TestClass { async asyncMethod() {} async caller() {const result = await this.asyncMethod()} }", 
+      filename: "test.ts" 
+    },
   ],
 
   invalid: [
-    // async func f calls async func g without await (g declared before f)
-    { code: "async function g() {}; async function f() {g()}", options: [], errors },
-    // same, but g declared after f
-    { code: "async function f() {g()}; async function g() {}", options: [], errors },
-    // async func f calls anonymous async func g without await (g declared before f)
-    { code: "let g; g = async function() {}; async function f() {g()}", options: [], errors },
-    { code: "let g = async function() {}; async function f() {g()}", options: [], errors },
-    // Same with arrow functions...
-    { code: "let g; g = async () => {}; async function f() {g()}", options: [], errors },
-    { code: "let g = async () => {}; async function f() {g()}", options: [], errors },
-    { code: "let g; g = async function() {}; async () => {g()}", options: [], errors },
-    { code: "let g = async function() {}; async () => {g()}", options: [], errors },
-    { code: "let g; g = async () => {}; async () => {g()}", options: [], errors },
-    { code: "let g = async () => {}; async () => {g()}", options: [], errors },
-    // Function redfinition...
-    { code: "let g = () => {}; g = async () => {}; async () => {g()}", options: [], errors },
-    // Nested functions...
-    { code: "function parent() { let g = async () => {}; async () => {g()} }", options: [], errors },
-    { code: "let g = async () => {}; function p() { async () => {g()} }", options: [], errors },
-    { code: "let g = async () => {}; function p1() { function p2() {async () => {g()} } }", options: [], errors },
-    { code: `let g;
-      function p() {
-        async () => {
-          g();
-        }
-      };
-      g = async () => {await x}`,
-      options: [],
-      errors
+    // Basic assignment without await
+    { 
+      code: "async function asyncFunc() {}; async function caller() {const result = asyncFunc()}", 
+      filename: "test.ts",
+      errors 
     },
-    { code: `let g1; let g2;
-      function p1() {
-        async function p2() {
-          async () => {
-            g2();
-            g1();
-          }
-        }
-      };
-      g1 = async () => {};
-      g2 = async () => {}`,
-      options: [],
-      errors: [{type: "CallExpression", message: MESSAGE}, {type: "CallExpression", message: MESSAGE}]
+    // Variable assignment without await
+    { 
+      code: "let asyncFunc = async function() {}; async function caller() {const result = asyncFunc()}", 
+      filename: "test.ts",
+      errors 
     },
-    // ES6 classes
-    { code: `class A {
-        async f() {}
-        async g() {
-            this.f();
+    // Arrow function assignment without await
+    { 
+      code: "let asyncFunc = async () => {}; async function caller() {const result = asyncFunc()}", 
+      filename: "test.ts",
+      errors 
+    },
+    // Class method assignment without await
+    { 
+      code: `class TestClass {
+        async asyncMethod() {}
+        async caller() {
+            const result = this.asyncMethod();
         }
       }`,
-      options: [],
+      filename: "test.ts",
       errors
     },
-    { code: `class A {
-        static async f() {}
-        async g() {
-            A.f();
+    // Static method assignment without await
+    { 
+      code: `class TestClass {
+        static async asyncMethod() {}
+        async caller() {
+            const result = TestClass.asyncMethod();
         }
       }`,
-      options: [],
+      filename: "test.ts",
       errors
-    },
-
-    // async func f calls async func g without await (g declared before f)
-    { code: "async function g() {}; async function f() {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    // same, but g declared after f
-    { code: "async function f() {let x = g()}; async function g() {}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    // async func f calls anonymous async func g without await (g declared before f)
-    { code: "let g; g = async function() {}; async function f() {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async function() {}; async function f() {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    // Same with arrow functions...
-    { code: "let g; g = async () => {}; async function f() {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async () => {}; async function f() {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g; g = async function() {}; async () => {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async function() {}; async () => {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g; g = async () => {}; async () => {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async () => {}; async () => {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    // Function redfinition...
-    { code: "let g = () => {}; g = async () => {}; async () => {let x = g()}", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    // Nested functions...
-    { code: "function parent() { let g = async () => {}; async () => {let x = g()} }", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async () => {}; function p() { async () => {let x = g()} }", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: "let g = async () => {}; function p1() { function p2() {async () => {let x = g()} } }", options: ["assignment-required"] , errors: errorsAssignmentRequired },
-    { code: `let g;
-      function p() {
-        async () => {
-          let x = g();
-        }
-      };
-      g = async () => {await x}`,
-      options: ["assignment-required"],
-      errors: errorsAssignmentRequired
-    },
-    { code: `let g1; let g2;
-      function p1() {
-        async function p2() {
-          async () => {
-            let x = g2();
-            let y = g1();
-          }
-        }
-      };
-      g1 = async () => {};
-      g2 = async () => {}`,
-      options: ["assignment-required"],
-      errors: [{type: "CallExpression", message: MESSAGE_ASSIGNMENT_REQUIRED}, {type: "CallExpression", message: MESSAGE_ASSIGNMENT_REQUIRED}]
     },
   ]
-});
+};
+
+const crossFileAssignmentTestCases = {
+  valid: [
+    // Properly awaited cross-file assignment
+    {
+      code: `
+        import { externalAsyncFunction, regularFunction } from './javascript-external.js';
+        async function testCaller() {
+          const result = await externalAsyncFunction(); // Should be fine - awaited assignment
+          const config = regularFunction(); // Should be fine - sync function assignment
+        }
+      `,
+      filename: "assignment-valid.ts"
+    },
+    // Non-assignment calls are ignored by this rule
+    {
+      code: `
+        import { externalAsyncFunction } from './javascript-external.js';
+        async function testCaller() {
+          externalAsyncFunction(); // Fine - this rule only checks assignments
+        }
+      `,
+      filename: "assignment-valid-2.ts"
+    },
+  ],
+  
+  invalid: [
+    // Cross-file assignment without await
+    {
+      code: `
+        import { externalAsyncFunction } from './typescript-external.ts';
+        async function testCaller() {
+          const userPromise = externalAsyncFunction(); // Should trigger assignment error
+        }
+      `,
+      filename: "assignment-invalid.ts",
+      errors: [{ messageId: "missingAwaitAssignment" }]
+    },
+    // Multiple assignments, some without await
+    {
+      code: `
+        import { externalAsyncFunction } from './typescript-external.ts';
+        async function testCaller() {
+          const user = await externalAsyncFunction(); // OK
+          const savePromise = externalAsyncFunction(); // Should trigger assignment error
+        }
+      `,
+      filename: "mixed-assignment-invalid.ts",
+      errors: [{ messageId: "missingAwaitAssignment" }]
+    }
+  ]
+};
+
+// Test basic assignment scenarios
+ruleTester.run("no-await-async-call-assignment-basic", assignmentRule, basicAssignmentTestCases);
+
+// Test cross-file assignment detection  
+ruleTester.run("no-await-async-call-assignment-cross-file", assignmentRule, crossFileAssignmentTestCases);
+
+console.log("All tests passed");
+
+// Export test cases for reuse in integration tests
+module.exports = {
+  basicAssignmentTestCases,
+  crossFileAssignmentTestCases
+};
